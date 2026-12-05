@@ -1,2 +1,7 @@
 # Local secrets written by `elevenlabs onboard`
 /.env
+/.env.*
+!/.env.example
+.venv/
+__pycache__/
+.pytest_cache/
