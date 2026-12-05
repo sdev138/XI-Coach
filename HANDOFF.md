@@ -123,8 +123,13 @@ slower analysis loop driven by the Databricks supervisor.
 ### Screen 1 — Patient selection (`/`)
 
 Polished landing page: Psyche branding, hero headline + product description, patient
-selection cards, training-mode selection, start-session button. Do **not** reveal patients'
-hidden concerns to the trainee before the session.
+selection cards, training-mode selection, start-session button.
+
+**What the trainee sees up front vs. uncovers.** Show the *presenting* concern and basic
+surface context — name, age, difficulty, and why they're here (e.g. "Emma, 24, here about
+work burnout"). Do **not** show the *underlying* concern (Emma's self-worth tied to
+achievement and fear of disappointing her parents). Uncovering that deeper concern through
+good questioning is the core skill the simulator trains.
 
 **Training modes** (implement Guided first):
 
@@ -138,8 +143,16 @@ The primary experience. Two-column desktop layout.
 
 **Left column (65%)** — patient name + presenting concern, large animated voice orb,
 speaking/listening indicator, connection status, session timer, live transcript, mic
-mute/unmute, end-session button. The orb animates differently when the patient is speaking,
-listening, or disconnected.
+mute/unmute, end-session button.
+
+**The voice orb is a mood blob, not an avatar.** There is no patient image — the patient is
+represented by an abstract orb whose **color encodes real-time mood/sentiment**. It shifts
+as the conversation goes (e.g. warm/sage tones as the patient opens up, cooler/terracotta
+tones as they guard or shut down), giving the therapist live *directional* feedback on
+whether they're steering the conversation in a positive or negative direction. The orb also
+animates by state (speaking / listening / disconnected). Derive the mood from the
+supervisor's live analysis (Operation A) and/or lightweight sentiment on patient turns — and
+label it as a simulated signal, not a clinical measurement.
 
 **Right column (35%)** — private AI supervisor panel: live status, current learning
 opportunity, contextual coaching hint, *request guidance* button, *reveal more* button,
@@ -235,6 +248,24 @@ no unnecessary multi-agent framework.
 - *Out:* overall score, individual skill scores, strengths, missed opportunities,
   evidence-backed feedback, suggested alternative responses, recommended exercises.
 
+**Raw LLM vs. Agent Bricks agent — which to use.** Two real options on Databricks:
+
+- **Direct Foundation Model API** (a model Databricks hosts — Llama 3, DBRX, or an external
+  model via the gateway). You send your own prompt + JSON schema and own orchestration in the
+  Next.js API. *Fastest to build, fewest permissions, no deploy step to fail, demo-safe.* The
+  tradeoff: you build structured output and any tracing/eval yourself, and the "Databricks
+  story" is just model hosting.
+- **Agent Bricks** (the agent framework). Structured agent responses, tool use, MLflow
+  tracing, auto-eval, one-click deploy. *Stronger integration story for a Databricks-sponsored
+  track.* The tradeoff: more setup, needs workspace permissions, and deploy can be slow or
+  fail under time pressure.
+
+**Recommendation:** don't pick one — this is what the abstraction below is for. Build and
+verify end to end on **direct Foundation Model inference first** (reliable fallback), then
+layer **Agent Bricks as the primary path** for the integration story. At demo time, flip one
+provider flag if Agent Bricks is flaky; both conform to the same schema, so the frontend
+never knows which is live.
+
 **Backend abstraction.** Support three interchangeable implementations behind one
 application-level response schema, via a configurable provider interface the frontend is
 blind to:
@@ -278,6 +309,12 @@ presentation for the demo. The live session should feel *immersive*, not like a 
 | Secondary accent (terracotta) | `#C68B72` |
 | Cards (white) | `#FFFFFF` |
 | Borders | subtle warm gray |
+
+**Mood orb palette.** The orb's color maps to the patient's real-time mood: sage green
+(`#6B9080`) when open/engaged and warming, drifting toward terracotta (`#C68B72`) when
+guarded, hesitant, or cooling. Interpolate between them for in-between states so the shift
+reads as a smooth gradient, not discrete jumps — the therapist should feel the direction of
+travel at a glance.
 
 **Typography** — elegant serif headings (e.g. Playfair Display); Inter (or similar) for
 body. Large, confident headings; generous whitespace; clear hierarchy.
