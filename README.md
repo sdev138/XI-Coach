@@ -1,49 +1,132 @@
-# Psyche
+# Psyche — AI Therapy Training Simulator
 
-Psyche is a fictional, guided conversation rehearsal for trainee therapists. Work through an Emma case by voice or text, see an estimate of how your latest response landed, and review feedback tied to your transcript.
+**A flight simulator for therapists.** Aspiring therapists practice difficult conversations
+with an AI patient that talks back in real time and adapts to how they communicate, while a
+private AI supervisor coaches them live and grades the session afterward.
 
-## Run locally
+> Everyone is building AI to replace therapists. We're building AI to make human therapists
+> better. (Educational simulation — not real therapy, diagnosis, or clinical assessment.)
 
-Use Node.js 22.12+, Python 3.11+, and [uv](https://docs.astral.sh/uv/).
+The patient is represented by an **abstract orb whose color tracks their real-time mood**
+(dark clay when guarded, ochre when tentative, bright sage when engaged), so the therapist
+can see how their words land.
 
-1. Set `ELEVENLABS_API_KEY` and `OPENROUTER_API_KEY` in the repository-root `.env` (see [`.env.example`](.env.example)). The keys stay on the server.
-2. If `ELEVENLABS_AGENT_ID` is empty, create the private Emma agent once with the ElevenLabs CLI:
+## Repo layout
 
-   ```sh
-   node --env-file=.env xi-coach-backend/elevenlabs/provision.mjs
-   ```
+| Path | What |
+| --- | --- |
+| `XI-Coach/` | Frontend — Vite + React 19 + TypeScript + Tailwind, the three screens |
+| `xi-coach-backend/` | Backend — FastAPI supervisor (live analysis, evaluation, text patient replies, ElevenLabs token) |
+| `HANDOFF.md` | Product/architecture handoff doc |
 
-   The script saves the ID to `.env`. If you're using a previously provisioned agent, use the settings in [`emma.json`](xi-coach-backend/elevenlabs/emma.json).
+## Prerequisites
 
-3. Build and start the local studio:
+- **Node.js 22.12+** and npm
+- **Python 3.11+** and [`uv`](https://docs.astral.sh/uv/) (`brew install uv`)
+- An **OpenRouter** API key for Microsoft-Decision-1 and an **ElevenLabs** API key
+  for the server-managed Emma agent
+- *(Optional)* a **Databricks** workspace and model-serving access for the alternate
+  supervisor and patient text provider
 
-   ```sh
-   npm run build
-   npm start
-   ```
+## Setup
 
-   Open [localhost:8000](http://localhost:8000). Draw a case, choose voice or text, then end the session to open the debrief. The browser keeps the most recent practice session. For frontend development, run `npm run dev --prefix XI-Coach` alongside `npm start`.
+### 1. Default Emma demo
 
-## Backend
+Set `OPENROUTER_API_KEY` and `ELEVENLABS_API_KEY` in the repository-root `.env`,
+using [`.env.example`](.env.example) as a template. If `ELEVENLABS_AGENT_ID` is empty,
+create the private Emma agent once:
 
-FastAPI serves the studio and the API. `GET /docs` shows the OpenAPI interface.
-
-- `GET /api/scenario` draws an Emma case. Pass `exclude` to draw a different case.
-- `POST /api/conversation` issues a short-lived ElevenLabs WebRTC token or a signed text-session URL.
-- `POST /api/analyze` asks OpenRouter’s Decisions API for a 0–1 connection score and a coaching focus on the latest therapist turn. The client sends the suggested change in demeanor to the patient agent.
-- `POST /api/evaluate` scores communication skills and selects evidence by transcript turn ID. The API copies excerpts from the supplied turns and leaves unavailable scores blank. Long sessions use the most recent complete turns that fit the model; the debrief displays how many turns it reviewed and keeps the full transcript.
-
-## Tests
-
-```sh
-npm test
-npm exec --prefix XI-Coach -- playwright install chromium --only-shell
-npm run test:e2e --prefix XI-Coach
-PSYCHE_LIVE_E2E=1 npm run test:e2e --prefix XI-Coach
+```bash
+node --env-file=.env xi-coach-backend/elevenlabs/provision.mjs
 ```
 
-The live browser suite uses the configured providers. It exercises the case briefing, real text conversation, progressive coaching, debrief, and WebRTC microphone controls. Set `PSYCHE_MIC_FIXTURE` to an absolute PCM WAV path with about 30 seconds of leading silence to test speech transcription and scoring as well.
+Run the combined backend and frontend from the repo root:
 
-## Databricks Apps
+```bash
+npm run build
+npm start
+```
 
-Use the tracked repository root as the app source. [`app.yaml`](app.yaml) starts FastAPI on the managed port and checks `/health`; the build script compiles the Vite studio into `XI-Coach/dist`. Attach three secret resources with keys `elevenlabs-api-key`, `elevenlabs-agent-id`, and `openrouter-api-key`, and use the values from your local `.env`. The app needs outbound HTTPS to ElevenLabs and OpenRouter. Use fictional information in the rehearsal.
+Open [localhost:8000](http://localhost:8000), pick **Emma** and **Guided**, and start a
+session. The server draws a case briefing and connects Emma by voice. **Switch to text**
+starts an ElevenLabs text conversation for the same case. **End session** opens the
+transcript-backed evaluation.
+
+### 2. Optional Databricks provider
+
+To use the Databricks fallback in the combined app, fill in `xi-coach-backend/.env`.
+The default combined server uses OpenRouter when `OPENROUTER_API_KEY` is configured.
+The standalone Databricks supervisor also remains available:
+
+```bash
+cd xi-coach-backend
+cp .env.example .env          # then fill it in (see below)
+uv sync                        # install deps into a local venv
+uv run python check_supervisor.py   # smoke test — prints a real supervisor response
+uv run uvicorn app.main:app --reload --port 8000
+```
+
+Fill `xi-coach-backend/.env`:
+
+| Var | Required | Notes |
+| --- | --- | --- |
+| `DATABRICKS_HOST` | ✅ | Workspace URL, e.g. `https://dbc-xxxx.cloud.databricks.com` (no trailing slash) |
+| `DATABRICKS_TOKEN` | ✅ | PAT, starts with `dapi…`, `all-apis` scope |
+| `SUPERVISOR_MODEL` | ✅ | A serving endpoint name, e.g. `databricks-meta-llama-3-3-70b-instruct` |
+| `SUPERVISOR_BACKEND` | — | `databricks-fm` (default) or `agentbricks` (stub) |
+| `ELEVENLABS_API_KEY` | voice only | For minting patient-voice tokens |
+| `ELEVENLABS_ALLOWED_AGENTS` | voice only | Comma-separated agent ids the token route may mint for |
+| `CORS_ORIGINS` | — | Frontend origins, e.g. `http://localhost:5173,http://localhost:5174` |
+
+### 3. Frontend development (`XI-Coach`)
+
+```bash
+cd XI-Coach
+cp .env.example .env          # optional: set alternate patient agent ids
+npm ci
+npm run dev                    # http://localhost:5173 (or next free port, e.g. 5174)
+```
+
+Fill `XI-Coach/.env` to override the server-managed Emma or configure the secondary patients:
+
+| Var | Notes |
+| --- | --- |
+| `VITE_ELEVENLABS_AGENT_EMMA` | Emma's ElevenLabs agent id (public id, not a secret) |
+| `VITE_ELEVENLABS_AGENT_ALEX` / `_DANIEL` | optional |
+| `VITE_SUPERVISOR_URL` | defaults to `/api` on the combined server; set to `http://localhost:8000` for the standalone Databricks supervisor |
+
+The dev server proxies `/api/*` to the combined backend on `:8000`; start it with
+`npm start` at the repo root when using the default configuration.
+
+## Running the demo
+
+1. Open the combined app (`:8000`) or the frontend dev server (`:5173`/`:5174`).
+2. Pick **Emma** → **Guided** → **Start session**.
+3. Talk by **voice** or **type** in text mode. The orb scores each therapist turn
+   as it arrives. **End session** to see the evaluation.
+
+## How it works
+
+- **Patient** — ElevenLabs Conversational AI (real-time WebRTC or signed text session).
+  A configured Databricks model can supply text patient replies when voice isn’t available.
+- **Supervisor** — FastAPI (`/api/analyze`, `/api/evaluate`) uses Microsoft-Decision-1
+  to score how the trainee’s words land. Live feedback follows the latest therapist turn,
+  and debrief quotes are copied from the transcript. The Databricks provider interface
+  (`app/providers/`) remains available for direct inference or Agent Bricks.
+- **Persistence** — session transcripts + evaluations in the browser's `localStorage`.
+
+## Secrets
+
+**`.env` files are gitignored.** Provider keys stay on the backend. The browser only
+gets public agent IDs or short-lived ElevenLabs credentials.
+
+## Tests and Databricks Apps
+
+Run `npm test` at the repo root for the API and `npm run test:e2e --prefix XI-Coach`
+for Playwright. Run `npx playwright install chromium --only-shell` from `XI-Coach`
+before the first browser test. Set `PSYCHE_LIVE_E2E=1` to include the live provider
+tests; set `PSYCHE_MIC_FIXTURE` to a PCM WAV with about 30 seconds of leading silence
+to test spoken transcription.
+
+For Databricks Apps, use the tracked repo root as source and attach the secret
+resources referenced in [`app.yaml`](app.yaml).

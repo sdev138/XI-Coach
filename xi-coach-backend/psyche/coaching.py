@@ -4,7 +4,6 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from .providers import ProviderError, Providers
-from .scenarios import Scenario
 
 
 Focus = Literal["reflection", "validation", "curiosity", "pacing"]
@@ -141,7 +140,7 @@ def fit_model_context(turns: list[Turn]) -> list[Turn]:
 
 
 async def analyze_live(
-    providers: Providers, scenario: Scenario, turns: list[Turn]
+    providers: Providers, scenario_context: str, turns: list[Turn]
 ) -> LiveAnalysis:
     turn_index = next((index for index in reversed(range(len(turns))) if turns[index].role == "therapist"), None)
     if turn_index is None:
@@ -150,7 +149,7 @@ async def analyze_live(
     recent = fit_model_context(turns[max(0, turn_index - 9):turn_index + 1])
     answers = await providers.decide(
         {
-            "scenario": scenario.briefing,
+            "scenario": scenario_context,
             "therapist_turn_id": latest.id,
             "transcript": [turn.model_dump() for turn in recent],
         },
@@ -187,7 +186,7 @@ async def analyze_live(
 
 
 async def evaluate(
-    providers: Providers, scenario: Scenario, turns: list[Turn]
+    providers: Providers, scenario_context: str, turns: list[Turn]
 ) -> Evaluation:
     reviewed = fit_model_context(turns[-80:])
     therapist_turns = {f"turn_{turn.id}": turn for turn in reviewed if turn.role == "therapist"}
@@ -221,7 +220,7 @@ async def evaluate(
         },
     })
     answers = await providers.decide(
-        {"scenario": scenario.briefing, "transcript": [turn.model_dump() for turn in reviewed]},
+        {"scenario": scenario_context, "transcript": [turn.model_dump() for turn in reviewed]},
         questions,
     )
     skills = {

@@ -1,117 +1,126 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 
-test('loads a randomized Emma briefing without revealing private concerns', async ({ page }) => {
+const dismissive = 'You are just being lazy. Stop complaining and get back to work.'
+const reflective = 'It sounds exhausting to feel like you can’t switch off. What is it like when you try to rest?'
+
+async function openEmma(page: Page) {
   await page.goto('/')
-  await page.getByRole('button', { name: 'Draw a practice case' }).click()
-  await expect(page.getByText(/You’re meeting Emma, 24/)).toBeVisible()
-  const firstCase = await page.getByRole('heading', { level: 2 }).textContent()
+  await page.getByRole('button', { name: /^Emma/ }).click()
+  await page.getByRole('button', { name: 'Start session with Emma' }).click()
+  await expect(page.getByRole('heading', { name: 'Emma', exact: true })).toBeVisible()
+}
+
+async function send(page: Page, text: string) {
+  await page.getByPlaceholder('Respond to Emma…').fill(text)
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+}
+
+async function orbBrightness(page: Page) {
+  return page.locator('.orb').evaluate((orb) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const context = canvas.getContext('2d')!
+    context.fillStyle = getComputedStyle(orb).getPropertyValue('--orb')
+    context.fillRect(0, 0, 1, 1)
+    const [red, green, blue] = context.getImageData(0, 0, 1, 1).data
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+  })
+}
+
+test('keeps the main patient selection and hides Emma’s underlying concern', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Choose a patient' })).toBeVisible()
+  for (const name of ['Emma', 'Alex', 'Daniel']) {
+    await expect(page.getByRole('button', { name: new RegExp(`^${name}`) })).toBeVisible()
+  }
   await expect(page.getByText(/self-worth tied to achievement/i)).toHaveCount(0)
-  await page.getByRole('button', { name: 'Draw another case' }).click()
-  await expect(page.getByRole('heading', { level: 2 })).not.toHaveText(firstCase!)
 })
 
-test('runs a real text session and saves the transcript-backed debrief', async ({ page }) => {
+test('darkens and brightens the glob from therapist turns without waiting for a patient reply', async ({ page }) => {
+  await page.route('**/api/scenario', (route) => route.fulfill({
+    json: { id: 'after-hours', briefing: 'Emma has been sleeping poorly.', voice_available: false },
+  }))
+
+  let releaseReply!: () => void
+  const patientReplyPending = new Promise<void>((resolve) => { releaseReply = resolve })
+  await page.route('**/api/patient/reply', async (route) => {
+    await patientReplyPending
+    await route.fulfill({ json: { text: 'I’m tired, but it’s hard to stop working.' } })
+  })
+  await page.route('**/api/analyze', (route) => {
+    const request = route.request().postDataJSON()
+    const latest = request.transcript.findLast(({ role }: { role: string }) => role === 'therapist')
+    const open = latest.text === reflective
+    return route.fulfill({
+      json: {
+        patient_state: { openness: open ? 1 : 0, rapport: 0.3, mood: open ? 'engaged' : 'guarded', notes: '' },
+        patient_instruction: 'Stay in character.',
+        learning_opportunity: null,
+        hint: open ? null : {
+          level1_nudge: 'Slow down and reflect.',
+          level2_reasoning: 'Acknowledge the situation before offering advice.',
+          level3_example: 'It sounds like you feel stuck.',
+        },
+        evidence: [],
+      },
+    })
+  })
+
+  await openEmma(page)
+  try {
+    await send(page, dismissive)
+    await expect(page.getByText('Guarded', { exact: true }).first()).toBeVisible({ timeout: 5000 })
+    await expect.poll(() => orbBrightness(page)).toBeLessThan(100)
+    await expect(page.getByText('I’m tired, but it’s hard to stop working.')).toHaveCount(0)
+  } finally {
+    releaseReply()
+  }
+  await expect(page.getByText('I’m tired, but it’s hard to stop working.').first()).toBeVisible()
+  await send(page, reflective)
+  await expect(page.getByText('Engaged', { exact: true }).first()).toBeVisible()
+  await expect.poll(() => orbBrightness(page)).toBeGreaterThan(175)
+  await expect(page.getByText('Slow down and reflect.')).toHaveCount(0)
+})
+
+test('runs a real Emma text session with a transcript-backed result', async ({ page }) => {
   test.skip(process.env.PSYCHE_LIVE_E2E !== '1', 'Requires the configured ElevenLabs and OpenRouter keys.')
 
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Draw a practice case' }).click()
-  await page.getByRole('button', { name: 'Start text practice' }).click()
-  await expect(page.getByText(/Here’s your case briefing/)).toBeVisible({ timeout: 30_000 })
-  const restingColor = await page.locator('.orb').evaluate((orb) => getComputedStyle(orb).backgroundColor)
+  await openEmma(page)
+  await page.getByRole('button', { name: 'Switch to text' }).click()
+  await expect(page.getByText(/Here’s your case briefing/).last()).toBeVisible({ timeout: 30_000 })
 
-  const response = 'It sounds exhausting to feel like you’re always on the clock. What happens when you try to stop?'
-  await page.getByRole('textbox', { name: 'Your response' }).fill(response)
-  await page.getByRole('button', { name: 'Send' }).click()
-  await expect(page.getByLabel('Connection score')).toHaveText(/^(0|1)\.\d{2}$/, { timeout: 35_000 })
-  await expect(page.locator('.orb')).not.toHaveCSS('background-color', restingColor)
-  await page.getByRole('button', { name: 'Reveal more' }).click()
-  await expect(page.getByRole('button', { name: 'Show an example' })).toBeVisible()
-  await page.getByRole('button', { name: 'Show an example' }).click()
-  await expect(page.getByText('Example response')).toBeVisible()
-  await expect(page.getByRole('list', { name: 'Transcript' }).getByText('Emma', { exact: true })).toHaveCount(2)
+  const guardedScore = page.waitForResponse((response) => response.url().endsWith('/api/analyze') && response.ok())
+  await send(page, dismissive)
+  expect((await (await guardedScore).json()).patient_state.openness).toBeLessThan(0.34)
+  await expect.poll(() => orbBrightness(page)).toBeLessThan(100)
 
-  await page.route('**/api/analyze', (route) => route.fulfill({
-    status: 502,
-    json: { detail: 'Coaching is temporarily unavailable.' },
-  }), { times: 1 })
-  await page.getByRole('textbox', { name: 'Your response' }).fill('What would make one evening feel more like your own?')
-  await page.getByRole('button', { name: 'Send' }).click()
-  await expect(page.getByText('Coaching is temporarily unavailable.')).toBeVisible()
-  await expect(page.getByLabel('Connection score')).toHaveText('—', { timeout: 3000 })
-  await expect(page.getByText('Example response')).toHaveCount(0)
-  await expect(page.locator('.orb')).toHaveCSS('background-color', restingColor)
+  const score = page.waitForResponse((response) => response.url().endsWith('/api/analyze') && response.ok())
+  await send(page, reflective)
+  expect((await (await score).json()).patient_state.openness).toBeGreaterThan(0.5)
+  await expect.poll(() => orbBrightness(page)).toBeGreaterThan(140)
 
-  await page.getByRole('button', { name: 'End and debrief' }).click()
-  await expect(page.getByRole('heading', { name: 'Session debrief' })).toBeVisible()
-  await expect(page.getByLabel('Overall communication score')).toHaveText(/\d+%/, { timeout: 35_000 })
-  await expect(page.getByRole('list', { name: 'Transcript' }).getByText(response)).toBeVisible()
-
+  await page.getByRole('button', { name: 'End session' }).click()
+  await expect(page.getByRole('heading', { name: 'Skill breakdown' })).toBeVisible({ timeout: 30_000 })
   await page.reload()
-  await page.getByRole('button', { name: 'Review last session' }).click()
-  await expect(page.getByRole('list', { name: 'Transcript' }).getByText(response)).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Skill breakdown' })).toBeVisible()
+  await page.getByText('Session transcript', { exact: true }).click()
+  await expect(page.getByText(reflective, { exact: false }).first()).toBeVisible()
 })
 
-test('a delayed debrief cannot replace a newer session saved in another tab', async ({ page, context }) => {
-  const key = 'psyche:last-session:v1'
-  const earlier = {
-    scenario_id: 'after-hours',
-    title: 'Work follows me home',
-    duration: 12,
-    evaluation: null,
-    turns: [{ id: 1, role: 'therapist', text: 'What’s hardest when your workday is over?' }],
-  }
-  const later = {
-    ...earlier,
-    scenario_id: 'sunday-night',
-    title: 'Sundays don’t feel like days off',
-    turns: [{ id: 1, role: 'therapist', text: 'How does Sunday usually start for you?' }],
-  }
-  const grade = {
-    overall_score: 0.7,
-    skills: { curiosity: 0.7 },
-    strength: null,
-    opportunity: null,
-    practice: null,
-  }
-  let releaseDebrief!: () => void
-  const waiting = new Promise<void>((resolve) => { releaseDebrief = resolve })
-  await page.route('**/api/evaluate', async (route) => {
-    await waiting
-    await route.fulfill({ json: grade })
-  })
-  await page.goto('/')
-  await page.evaluate(([key, record]) => localStorage.setItem(key, JSON.stringify(record)), [key, earlier] as const)
-  await page.reload()
-  const evaluationRequested = page.waitForRequest('**/api/evaluate')
-  await page.getByRole('button', { name: 'Review last session' }).click()
-  await evaluationRequested
+test('connects Emma by WebRTC and scores a spoken turn', async ({ page }) => {
+  test.skip(process.env.PSYCHE_LIVE_E2E !== '1', 'Requires the configured ElevenLabs and OpenRouter keys.')
 
-  const otherTab = await context.newPage()
-  await otherTab.route('**/api/evaluate', (route) => route.fulfill({ json: grade }))
-  await otherTab.goto('/')
-  await otherTab.evaluate(([key, record]) => localStorage.setItem(key, JSON.stringify(record)), [key, later] as const)
-  releaseDebrief()
-  await expect(page.getByLabel('Overall communication score')).toHaveText('70%')
-  await otherTab.reload()
-  await otherTab.getByRole('button', { name: 'Review last session' }).click()
-  await expect(otherTab.getByText(later.turns[0].text, { exact: true })).toBeVisible({ timeout: 3000 })
-})
-
-test('connects a real voice room and operates the microphone controls', async ({ page }) => {
-  test.skip(process.env.PSYCHE_LIVE_E2E !== '1', 'Requires a provisioned ElevenLabs agent.')
-
-  await page.goto('/')
-  await page.getByRole('button', { name: 'Draw a practice case' }).click()
-  await page.getByRole('button', { name: 'Start voice practice' }).click()
-  await expect(page.getByText(/Here’s your case briefing/)).toBeVisible({ timeout: 35_000 })
-
+  await openEmma(page)
+  await expect(page.getByText('Voice connected', { exact: true })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText(/Here’s your case briefing/)).toBeVisible()
   if (process.env.PSYCHE_MIC_FIXTURE) {
-    await expect(page.getByRole('list', { name: 'Transcript' }).getByText('You', { exact: true }).first())
-      .toBeVisible({ timeout: 40_000 })
-    await expect(page.getByLabel('Connection score')).toHaveText(/^(0|1)\.\d{2}$/)
+    const signal = await page.waitForResponse((response) => response.url().endsWith('/api/analyze') && response.ok(), { timeout: 45_000 })
+    const { patient_state: mood } = await signal.json()
+    expect(mood.openness).toBeGreaterThanOrEqual(0)
+    expect(mood.openness).toBeLessThanOrEqual(1)
   }
-  await page.getByRole('button', { name: 'Mute microphone' }).click()
-  await expect(page.getByRole('button', { name: 'Unmute microphone' })).toBeVisible()
-  await page.getByRole('button', { name: 'End and debrief' }).click()
-  await expect(page.getByRole('heading', { name: 'Session debrief' })).toBeVisible()
+  await page.getByRole('button', { name: 'Mute', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Unmute' })).toBeVisible()
+  await page.getByRole('button', { name: 'End session' }).click()
+  await expect(page).toHaveURL(/\/results\//)
 })

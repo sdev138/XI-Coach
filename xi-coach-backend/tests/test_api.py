@@ -114,6 +114,32 @@ def test_refused_signal_is_not_a_score(client_factory):
     assert "score" not in response.json()
 
 
+@pytest.mark.parametrize(("score", "mood"), [(0, "guarded"), (1, "engaged")])
+def test_main_frontend_gets_openrouter_score_as_patient_openness(client_factory, score, mood):
+    def upstream(request):
+        payload = json.loads(request.content)
+        assert payload["model"] == "microsoft/microsoft-decision-1"
+        assert payload["state"]["therapist_turn_id"] == 4
+        assert payload["state"]["transcript"][-1]["text"] == TRANSCRIPT[-1]["text"]
+        return httpx.Response(
+            200,
+            json={"answers": {"connection": {"type": "noul", "noul": score}}},
+        )
+
+    with client_factory(upstream) as client:
+        response = client.post("/api/analyze", json={
+            "persona_id": "emma",
+            "scenario_id": "after-hours",
+            "persona_prompt": "Emma is here because work feels overwhelming.",
+            "transcript": [{"role": turn["role"], "text": turn["text"]} for turn in TRANSCRIPT],
+            "training_mode": "guided",
+        })
+
+    assert response.status_code == 200
+    assert response.json()["patient_state"]["openness"] == score
+    assert response.json()["patient_state"]["mood"] == mood
+
+
 def test_debrief_cites_real_therapist_turns_and_ignores_invalid_evidence(client_factory):
     def upstream(request):
         payload = json.loads(request.content)

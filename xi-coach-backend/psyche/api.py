@@ -3,13 +3,24 @@ from typing import Annotated
 
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+
+from app.main import analyze as databricks_analyze, app as supervisor_app, evaluate as databricks_evaluate
+from app.schema import LiveAnalysis as StudioAnalysis
 
 from .coaching import CaseId, Evaluation, LiveAnalysis, Transcript, analyze_live, evaluate
 from .providers import ROOT, Mode, ProviderError, Providers, Settings
 from .scenarios import SCENARIOS, Scenario, random_scenario
+from .studio import (
+    StudioAnalysisRequest,
+    StudioEvaluation,
+    StudioEvaluationRequest,
+    analyze_studio,
+    evaluate_studio,
+)
 
 
 class ConversationRequest(BaseModel):
@@ -59,7 +70,11 @@ def create_app(
     async def scenario(response: Response, exclude: str | None = None):
         case = random_scenario(exclude)
         response.headers["Cache-Control"] = "no-store"
-        return {**case.model_dump(), "briefing": case.briefing}
+        return {
+            **case.model_dump(),
+            "briefing": case.briefing,
+            "voice_available": bool(settings.elevenlabs_api_key and settings.elevenlabs_agent_id),
+        }
 
     @app.post("/api/conversation")
     async def conversation(
@@ -75,18 +90,39 @@ def create_app(
         }
 
     @app.post("/api/analyze")
-    async def analyze(body: Transcript, providers: ProviderDependency) -> LiveAnalysis:
+    async def analyze(
+        body: Transcript | StudioAnalysisRequest, providers: ProviderDependency
+    ) -> LiveAnalysis | StudioAnalysis:
+        if isinstance(body, StudioAnalysisRequest):
+            if providers.settings.openrouter_api_key:
+                return await analyze_studio(providers, body)
+            return await run_in_threadpool(databricks_analyze, body)
+
         case = get_scenario(body.scenario_id)
         if not any(turn.role == "therapist" for turn in body.turns):
             raise HTTPException(422, "Make a therapist turn before requesting guidance.")
-        return await analyze_live(providers, case, body.turns)
+        return await analyze_live(providers, case.briefing, body.turns)
 
     @app.post("/api/evaluate")
-    async def debrief(body: Transcript, providers: ProviderDependency) -> Evaluation:
-        return await evaluate(providers, get_scenario(body.scenario_id), body.turns)
+    async def debrief(
+        body: Transcript | StudioEvaluationRequest, providers: ProviderDependency
+    ) -> Evaluation | StudioEvaluation:
+        if isinstance(body, StudioEvaluationRequest):
+            if providers.settings.openrouter_api_key:
+                return await evaluate_studio(providers, body)
+            result = await run_in_threadpool(databricks_evaluate, body)
+            return StudioEvaluation.model_validate(result.model_dump())
 
+        return await evaluate(providers, get_scenario(body.scenario_id).briefing, body.turns)
+
+    app.mount("/api", supervisor_app)
     frontend = ROOT / "XI-Coach" / "dist"
     if frontend.is_dir():
+        @app.get("/session/{patient_id}", include_in_schema=False)
+        @app.get("/results/{session_id}", include_in_schema=False)
+        async def studio_page():
+            return FileResponse(frontend / "index.html")
+
         app.mount("/", StaticFiles(directory=frontend, html=True), name="studio")
 
     return app
