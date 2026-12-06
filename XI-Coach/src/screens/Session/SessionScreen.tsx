@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Mic, MicOff, PhoneOff, Radio, Send } from 'lucide-react'
+import { Mic, MicOff, Minus, PhoneOff, Radio, Send, TrendingDown, TrendingUp } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { VoiceOrb, type OrbStatus } from '@/components/VoiceOrb'
 import { moodColor, moodLabel } from '@/lib/mood'
@@ -34,6 +34,15 @@ function fmtTime(seconds: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`
 }
 
+/** A short, actionable steer tied to the patient's mood color + its direction of travel. */
+function moodCue(openness: number, trend: 'up' | 'down' | 'flat'): string {
+  if (trend === 'down') return 'Pulling back — slow down and reflect what they just said before asking more.'
+  if (openness < 0.34) return 'Guarded — lead with warmth and validation; hold off on advice.'
+  if (trend === 'up') return 'Opening up — stay with this feeling and gently invite a little more.'
+  if (openness >= 0.67) return 'Open and engaged — you can explore the harder questions now.'
+  return 'Tentative — keep reflecting and asking open questions to build trust.'
+}
+
 export default function SessionScreen() {
   const { patientId } = useParams()
   const [params] = useSearchParams()
@@ -64,6 +73,7 @@ function Session({ patient, mode }: { patient: Patient; mode: TrainingMode }) {
 
   const [analysis, setAnalysis] = useState<LiveAnalysis | null>(null)
   const [analyzing, setAnalyzing] = useState(false)
+  const [moodTrend, setMoodTrend] = useState<'up' | 'down' | 'flat'>('flat')
   const [hintLevel, setHintLevel] = useState<1 | 2 | 3>(1)
   const [previousHints, setPreviousHints] = useState<string[]>([])
   const [coachingHistory, setCoachingHistory] = useState<string[]>([])
@@ -110,6 +120,8 @@ function Session({ patient, mode }: { patient: Patient; mode: TrainingMode }) {
         mode,
         previousHints,
       })
+      const delta = result.patient_state.openness - patientState.openness
+      setMoodTrend(delta > 0.04 ? 'up' : delta < -0.04 ? 'down' : 'flat')
       setPatientState(result.patient_state)
       setAnalysis(result)
       setHintLevel(1)
@@ -249,6 +261,18 @@ function Session({ patient, mode }: { patient: Patient; mode: TrainingMode }) {
                 </span>
               </div>
               <p className="text-xs text-muted">{activityLabel}</p>
+              {mode !== 'assessment' && (
+                <p className="mt-1 flex max-w-[280px] items-start gap-1.5 text-left text-xs leading-relaxed text-muted">
+                  {moodTrend === 'up' ? (
+                    <TrendingUp size={13} className="mt-0.5 shrink-0 text-sage" />
+                  ) : moodTrend === 'down' ? (
+                    <TrendingDown size={13} className="mt-0.5 shrink-0 text-terracotta" />
+                  ) : (
+                    <Minus size={13} className="mt-0.5 shrink-0 text-muted" />
+                  )}
+                  <span>{moodCue(patientState.openness, moodTrend)}</span>
+                </p>
+              )}
             </div>
 
             <div className="flex items-center gap-3 text-xs text-muted">

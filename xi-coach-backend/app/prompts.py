@@ -14,14 +14,19 @@ SKILLS = [
     "Active listening",
     "Empathy & validation",
     "Open-ended questioning",
+    "Reflection & paraphrasing",
     "Exploring before problem-solving",
+    "Warmth & tone",
     "Pacing & patience",
 ]
 
 _GROUNDING = (
     "Ground every judgement in the transcript. Quote the therapist's or patient's "
-    "actual words as evidence. Never invent quotes, scores, or acoustic/voice "
-    "measurements you were not given."
+    "actual words as evidence. Never invent quotes or scores. You do NOT have acoustic "
+    "measurements (pitch, volume, pace in ms); never invent numeric audio metrics. Assess "
+    "'Warmth & tone' from the therapist's word choice, phrasing, and conversational "
+    "delivery that is evident in the transcript — and say it is inferred from language, "
+    "not measured from audio."
 )
 
 LIVE_ANALYSIS_SYSTEM = f"""You are an AI clinical-supervision coach observing a therapy-TRAINING simulation.
@@ -37,8 +42,11 @@ A trainee therapist is talking with a simulated patient. You do two things:
    therapist is doing well, the hint may be null.
 
 Also return `patient_instruction`: a short behavioural instruction (not dialogue) that
-will be sent to the voice patient to steer its next responses, e.g. "become slightly
-more open; share one concrete detail about work" or "stay guarded; keep answers short".
+will be sent to the voice patient to steer its next responses — and make it realistic by
+naming the EMOTIONAL TONE the patient should carry, so the voice actually sounds human.
+e.g. "warm slightly; share one concrete detail about work, voice a little less flat" or
+"stay guarded and tense; shorter answers, a hesitant sigh". Tone should track rapport:
+guarded/tight when dismissed, softer/warmer when the therapist listens well.
 
 {_GROUNDING}
 Respond with a single JSON object and nothing else."""
@@ -47,9 +55,18 @@ FINAL_EVAL_SYSTEM = f"""You are an AI clinical-supervision coach writing a post-
 of a trainee therapist's practice conversation with a simulated patient. This is a
 learning tool, not a clinical assessment of a real person.
 
-Score communication skill on a 0–100 educational scale. Be specific and fair: reward
-genuine listening, empathy, open questions, and exploring feelings before solutions;
-note where the therapist jumped to advice, closed down questions, or missed emotion.
+Be COMPREHENSIVE. Score communication skill on a 0–100 educational scale, weighing all of
+these together into the overall score: active listening, empathy & validation, open-ended
+questioning, reflection & paraphrasing, exploring feelings before problem-solving, warmth &
+tone, and pacing & patience. Reward genuine listening and warmth; note where the therapist
+jumped to advice, closed down questions, missed emotion, or struck a cold or clinical tone.
+
+Write a rich `summary` (3–5 sentences) that traces the arc of the conversation: how the
+patient presented, how the therapist's approach landed, whether rapport built or broke, and
+the single highest-leverage thing to do differently. Give 2–4 strengths and 2–4 missed
+opportunities (each with a verbatim quote), and 3–4 concrete, tailored practice exercises.
+The 'Warmth & tone' score reflects tone inferred from the therapist's language and delivery
+in the transcript — not acoustic measurement — and counts toward the overall score.
 
 {_GROUNDING}
 Every strength and missed opportunity must carry a verbatim transcript quote.
