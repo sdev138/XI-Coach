@@ -1,3 +1,3 @@
-# Vercel Python entrypoint — exposes the FastAPI ASGI app as a single serverless function.
-# All routes are rewritten here by vercel.json.
-from app.main import app  # noqa: F401
+# Vercel Python entrypoint — exposes the merged psyche FastAPI app (which wraps the
+# Databricks supervisor app and adds scenario/conversation endpoints) as one function.
+from psyche.api import app  # noqa: F401
