@@ -1,0 +1,6 @@
+# Vercel installs the Python function's deps from this file.
+fastapi
+openai
+httpx
+pydantic
+python-dotenv
