@@ -90,7 +90,7 @@ Two independently operating AI agents, coordinated by the web app.
            +-------------+-------------+
            |                           |
        ElevenLabs                 Next.js API
-      Patient Agent                    |
+      Patient Agent ----------                   |
            |                    Databricks
            |                  Supervisor Agent
            |                           |
@@ -351,3 +351,7 @@ and decorative AI sparkles.
 - Evaluations must cite real transcript evidence — never fabricate scores or quotes.
 - The patient never coaches or breaks character; the supervisor never speaks aloud.
 - Keep it a vertical slice: one persona, one mode, beautiful and working.
+
+## Context to Note:
+- A couple of things changed as well, we will only deploy the app to databricks, and we will not be using the databricks agent. Instead what we will be doing is using OpenRouter and the associated api key from the .env file to use Microsoft-Decision-1 model to determine whether or not the user is having a positive sentiment on the Patient Coach and depending on the value from 0 to 1, (0 being completely negative and bad for the patient and 1 being really good for the patient), and update the color scheme for the liquid blob and backend for the application
+- To start off the session, the Patient Coach will give the user and randomly generated scenario which involves a patient. For example: "You are given a patient who has the following medical history, from XXX background, and is talking about XXX. Their current mood is XXX but their historical mood is XXX. How would you talk to this patient?" Once a user talks and we can see the patient coach update its color scheme in real time, the patient coach will then give the user some pointers and what could be improved upon. That is how this app will work.
