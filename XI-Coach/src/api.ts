@@ -35,6 +35,7 @@ export type LiveAnalysis = {
 type Evidence = { turn_id: number; excerpt: string }
 
 export type Evaluation = {
+  reviewed_turns?: number
   overall_score: number | null
   skills: Partial<Record<Focus, number>>
   strength: Evidence | null
@@ -58,6 +59,7 @@ type ConversationAccess = { dynamic_variables: Record<string, string> } & (
 )
 
 const recordKey = 'psyche:last-session:v1'
+const maxSubmittedTurns = 160
 
 export function readLastSession(): SessionRecord | null {
   try {
@@ -70,9 +72,17 @@ export function readLastSession(): SessionRecord | null {
   }
 }
 
-export function saveSession(record: SessionRecord) {
-  try {
+export async function saveSession(record: SessionRecord, previous?: SessionRecord) {
+  const store = () => {
+    if (previous && localStorage.getItem(recordKey) !== JSON.stringify(previous)) return
     localStorage.setItem(recordKey, JSON.stringify(record))
+  }
+  try {
+    if (navigator.locks) {
+      await navigator.locks.request(recordKey, store)
+    } else {
+      store()
+    }
   } catch {
     // The current debrief stays available if browser storage is disabled.
   }
@@ -109,7 +119,10 @@ export const studioApi = {
     return post<LiveAnalysis>('/api/analyze', transcript, signal)
   },
   evaluate(transcript: Transcript, signal: AbortSignal) {
-    return post<Evaluation>('/api/evaluate', transcript, signal)
+    return post<Evaluation>('/api/evaluate', {
+      ...transcript,
+      turns: transcript.turns.slice(-maxSubmittedTurns),
+    }, signal)
   },
 }
 

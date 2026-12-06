@@ -28,7 +28,7 @@ export default function App() {
   }
 
   function finish(session: SessionRecord) {
-    saveSession(session)
+    void saveSession(session)
     setLast(session)
     setRecord(session)
   }

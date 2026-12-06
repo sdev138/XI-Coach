@@ -30,6 +30,17 @@ test('runs a real text session and saves the transcript-backed debrief', async (
   await expect(page.getByText('Example response')).toBeVisible()
   await expect(page.getByRole('list', { name: 'Transcript' }).getByText('Emma', { exact: true })).toHaveCount(2)
 
+  await page.route('**/api/analyze', (route) => route.fulfill({
+    status: 502,
+    json: { detail: 'Coaching is temporarily unavailable.' },
+  }), { times: 1 })
+  await page.getByRole('textbox', { name: 'Your response' }).fill('What would make one evening feel more like your own?')
+  await page.getByRole('button', { name: 'Send' }).click()
+  await expect(page.getByText('Coaching is temporarily unavailable.')).toBeVisible()
+  await expect(page.getByLabel('Connection score')).toHaveText('—', { timeout: 3000 })
+  await expect(page.getByText('Example response')).toHaveCount(0)
+  await expect(page.locator('.orb')).toHaveCSS('background-color', restingColor)
+
   await page.getByRole('button', { name: 'End and debrief' }).click()
   await expect(page.getByRole('heading', { name: 'Session debrief' })).toBeVisible()
   await expect(page.getByLabel('Overall communication score')).toHaveText(/\d+%/, { timeout: 35_000 })
@@ -38,6 +49,52 @@ test('runs a real text session and saves the transcript-backed debrief', async (
   await page.reload()
   await page.getByRole('button', { name: 'Review last session' }).click()
   await expect(page.getByRole('list', { name: 'Transcript' }).getByText(response)).toBeVisible()
+})
+
+test('a delayed debrief cannot replace a newer session saved in another tab', async ({ page, context }) => {
+  const key = 'psyche:last-session:v1'
+  const earlier = {
+    scenario_id: 'after-hours',
+    title: 'Work follows me home',
+    duration: 12,
+    evaluation: null,
+    turns: [{ id: 1, role: 'therapist', text: 'What’s hardest when your workday is over?' }],
+  }
+  const later = {
+    ...earlier,
+    scenario_id: 'sunday-night',
+    title: 'Sundays don’t feel like days off',
+    turns: [{ id: 1, role: 'therapist', text: 'How does Sunday usually start for you?' }],
+  }
+  const grade = {
+    overall_score: 0.7,
+    skills: { curiosity: 0.7 },
+    strength: null,
+    opportunity: null,
+    practice: null,
+  }
+  let releaseDebrief!: () => void
+  const waiting = new Promise<void>((resolve) => { releaseDebrief = resolve })
+  await page.route('**/api/evaluate', async (route) => {
+    await waiting
+    await route.fulfill({ json: grade })
+  })
+  await page.goto('/')
+  await page.evaluate(([key, record]) => localStorage.setItem(key, JSON.stringify(record)), [key, earlier] as const)
+  await page.reload()
+  const evaluationRequested = page.waitForRequest('**/api/evaluate')
+  await page.getByRole('button', { name: 'Review last session' }).click()
+  await evaluationRequested
+
+  const otherTab = await context.newPage()
+  await otherTab.route('**/api/evaluate', (route) => route.fulfill({ json: grade }))
+  await otherTab.goto('/')
+  await otherTab.evaluate(([key, record]) => localStorage.setItem(key, JSON.stringify(record)), [key, later] as const)
+  releaseDebrief()
+  await expect(page.getByLabel('Overall communication score')).toHaveText('70%')
+  await otherTab.reload()
+  await otherTab.getByRole('button', { name: 'Review last session' }).click()
+  await expect(otherTab.getByText(later.turns[0].text, { exact: true })).toBeVisible({ timeout: 3000 })
 })
 
 test('connects a real voice room and operates the microphone controls', async ({ page }) => {

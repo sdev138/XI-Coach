@@ -14,6 +14,7 @@ export function Debrief({ record, onAnother, onSave }: {
   const [error, setError] = useState('')
   const hasResponse = record.turns.some((turn) => turn.role === 'therapist')
   const { evaluation } = record
+  const reviewedTurns = evaluation?.reviewed_turns ?? record.turns.length
 
   useEffect(() => {
     if (evaluation || !hasResponse) return
@@ -21,11 +22,11 @@ export function Debrief({ record, onAnother, onSave }: {
     void studioApi.evaluate({
       scenario_id: record.scenario_id,
       turns: record.turns,
-    }, request.signal).then((result) => {
+    }, request.signal).then(async (result) => {
       if (request.signal.aborted) return
       const updated = { ...record, evaluation: result }
-      saveSession(updated)
-      onSave(updated)
+      await saveSession(updated, record)
+      if (!request.signal.aborted) onSave(updated)
     }).catch((problem: unknown) => {
       if (!request.signal.aborted) setError(errorMessage(problem, 'Couldn’t load the debrief. Try again.'))
     })
@@ -50,6 +51,9 @@ export function Debrief({ record, onAnother, onSave }: {
         )}
         {evaluation && (
           <>
+            {reviewedTurns < record.turns.length && (
+              <p className="muted">This debrief reviewed {reviewedTurns} of {record.turns.length} turns. The full transcript appears below.</p>
+            )}
             <p className="signal">
               Overall communication score <output aria-label="Overall communication score">
                 {evaluation.overall_score === null ? '—' : percentage.format(evaluation.overall_score)}

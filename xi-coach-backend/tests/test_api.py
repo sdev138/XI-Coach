@@ -150,6 +150,32 @@ def test_debrief_with_no_therapist_turn_does_not_call_a_model(client_factory):
     assert response.json()["skills"] == {}
 
 
+def test_long_debrief_reviews_recent_complete_turns_without_rejecting_the_session(client_factory):
+    turns = [
+        {"id": number, "role": "therapist", "text": f"{number:02} " + "a" * 1997}
+        for number in range(1, 20)
+    ]
+
+    def upstream(request):
+        payload = json.loads(request.content)
+        assert payload["state"]["transcript"] == turns[-12:]
+        assert "turn_1" not in payload["questions"]["strength"]["criteria"]
+        return httpx.Response(
+            200,
+            json={"answers": {
+                "reflection": {"type": "noul", "noul": 0.7},
+                "strength": {"type": "choice", "choice": "turn_19"},
+            }},
+        )
+
+    with client_factory(upstream) as client:
+        response = client.post("/api/evaluate", json={**SESSION, "turns": turns})
+
+    assert response.status_code == 200
+    assert response.json()["reviewed_turns"] == 12
+    assert response.json()["strength"] == {"turn_id": 19, "excerpt": turns[-1]["text"]}
+
+
 def test_invalid_transcripts_and_unknown_cases_never_call_a_provider(client_factory):
     with client_factory(no_upstream) as client:
         duplicates = client.post("/api/analyze", json={**SESSION, "turns": TRANSCRIPT[:1] * 2})

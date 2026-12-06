@@ -31,7 +31,7 @@ FastAPI serves the studio and the API. `GET /docs` shows the OpenAPI interface.
 - `GET /api/scenario` draws an Emma case. Pass `exclude` to draw a different case.
 - `POST /api/conversation` issues a short-lived ElevenLabs WebRTC token or a signed text-session URL.
 - `POST /api/analyze` asks OpenRouter’s Decisions API for a 0–1 connection score and a coaching focus on the latest therapist turn. The client sends the suggested change in demeanor to the patient agent.
-- `POST /api/evaluate` scores communication skills and selects evidence by transcript turn ID. The API copies excerpts from the supplied turns and leaves unavailable scores blank.
+- `POST /api/evaluate` scores communication skills and selects evidence by transcript turn ID. The API copies excerpts from the supplied turns and leaves unavailable scores blank. Long sessions use the most recent complete turns that fit the model; the debrief displays how many turns it reviewed and keeps the full transcript.
 
 ## Tests
 

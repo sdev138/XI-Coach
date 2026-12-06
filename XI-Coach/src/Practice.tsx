@@ -198,10 +198,11 @@ export function Practice({
     })
   }
 
-  const guiding = analysis?.guidance
-  const score = analysis?.score
+  const latestTherapist = turns.findLast((turn) => turn.role === 'therapist')
+  const currentAnalysis = analysis?.turn_id === latestTherapist?.id ? analysis : null
+  const guiding = currentAnalysis?.guidance
+  const score = currentAnalysis?.score
   const orbColor = score === undefined ? undefined : `hsl(${16 + score * 142} 40% 57%)`
-  const canAnalyze = Boolean(turns.findLast((turn) => turn.role === 'therapist'))
 
   return (
     <>
@@ -274,11 +275,11 @@ export function Practice({
                   {hintLevel >= 3 && <><strong>Example response</strong><blockquote>{guiding.example}</blockquote></>}
                 </>
               ) : !analyzing && !analysisError && (
-                <p>{analysis ? 'No coaching hint is available for this response.' : 'Guidance appears after you respond to Emma.'}</p>
+                <p>{currentAnalysis ? 'No coaching hint is available for this response.' : 'Guidance appears after you respond to Emma.'}</p>
               )}
             </div>
             <div className="controls">
-              <button type="button" className="secondary" disabled={!canAnalyze || analyzing}
+              <button type="button" className="secondary" disabled={!latestTherapist || analyzing}
                 onClick={() => void analyzeTurn()}>Request guidance</button>
               {guiding && hintLevel < 3 && (
                 <button type="button" className="secondary" onClick={() => setHintLevel(hintLevel + 1)}>

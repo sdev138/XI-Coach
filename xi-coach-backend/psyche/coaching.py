@@ -9,7 +9,8 @@ from .scenarios import Scenario
 
 Focus = Literal["reflection", "validation", "curiosity", "pacing"]
 CaseId = Annotated[str, StringConstraints(min_length=1, max_length=40)]
-TranscriptText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+TranscriptText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=6000)]
+MODEL_CONTEXT_BYTES = 24_000
 
 
 class Turn(BaseModel):
@@ -23,11 +24,9 @@ class Transcript(BaseModel):
     turns: Annotated[list[Turn], Field(max_length=160)]
 
     @model_validator(mode="after")
-    def validate_turn_order_and_size(self) -> "Transcript":
+    def validate_turn_order(self) -> "Transcript":
         if any(later.id <= earlier.id for earlier, later in zip(self.turns, self.turns[1:])):
             raise ValueError("Transcript turn IDs must be in increasing order.")
-        if sum(len(turn.text) for turn in self.turns) > 36_000:
-            raise ValueError("Transcript exceeds 36,000 characters.")
         return self
 
 
@@ -53,6 +52,7 @@ class Evidence(BaseModel):
 
 
 class Evaluation(BaseModel):
+    reviewed_turns: int = 0
     overall_score: float | None = None
     skills: dict[Focus, float] = Field(default_factory=dict)
     strength: Evidence | None = None
@@ -130,6 +130,16 @@ def patient_instruction(score: float) -> str:
     return "Keep Emma's current pace and level of trust. Let the next question guide what she shares."
 
 
+def fit_model_context(turns: list[Turn]) -> list[Turn]:
+    """Keep whole recent turns and leave room for the rubric in the model context."""
+    size = 0
+    for index in reversed(range(len(turns))):
+        size += len(turns[index].text.encode("utf-8"))
+        if size > MODEL_CONTEXT_BYTES:
+            return turns[index + 1:]
+    return turns
+
+
 async def analyze_live(
     providers: Providers, scenario: Scenario, turns: list[Turn]
 ) -> LiveAnalysis:
@@ -137,7 +147,7 @@ async def analyze_live(
     if turn_index is None:
         raise ValueError("A therapist turn is needed for live coaching.")
     latest = turns[turn_index]
-    recent = turns[max(0, turn_index - 9):turn_index + 1]
+    recent = fit_model_context(turns[max(0, turn_index - 9):turn_index + 1])
     answers = await providers.decide(
         {
             "scenario": scenario.briefing,
@@ -179,7 +189,8 @@ async def analyze_live(
 async def evaluate(
     providers: Providers, scenario: Scenario, turns: list[Turn]
 ) -> Evaluation:
-    therapist_turns = {f"turn_{turn.id}": turn for turn in turns if turn.role == "therapist"}
+    reviewed = fit_model_context(turns[-80:])
+    therapist_turns = {f"turn_{turn.id}": turn for turn in reviewed if turn.role == "therapist"}
     if not therapist_turns:
         return Evaluation()
 
@@ -210,7 +221,7 @@ async def evaluate(
         },
     })
     answers = await providers.decide(
-        {"scenario": scenario.briefing, "transcript": [turn.model_dump() for turn in turns]},
+        {"scenario": scenario.briefing, "transcript": [turn.model_dump() for turn in reviewed]},
         questions,
     )
     skills = {
@@ -224,6 +235,7 @@ async def evaluate(
     opportunity = therapist_turns.get(selected_option(answers, "opportunity"))
     weakest = min(skills, key=skills.__getitem__)
     return Evaluation(
+        reviewed_turns=len(reviewed),
         overall_score=round(mean(skills.values()), 4) if len(skills) == len(RUBRIC) else None,
         skills=skills,
         strength=Evidence(turn_id=strength.id, excerpt=strength.text) if strength else None,
