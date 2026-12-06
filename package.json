@@ -1,0 +1,12 @@
+{
+  "name": "psyche-studio",
+  "private": true,
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build": "npm ci --prefix XI-Coach --include=dev && npm run build --prefix XI-Coach",
+    "start": "uv run --project xi-coach-backend uvicorn --app-dir xi-coach-backend psyche.api:app --host 127.0.0.1 --port 8000",
+    "test": "uv run --project xi-coach-backend pytest xi-coach-backend/tests"
+  }
+}
